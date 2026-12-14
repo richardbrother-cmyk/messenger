@@ -2,7 +2,7 @@
 //  FAMILIA CHAT — sw.js  (v8: app.js siempre de la red, sin caché viejo)
 //  Reemplaza tu sw.js por este.
 // ============================================================
-const CACHE = 'familia-chat-v15';
+const CACHE = 'familia-chat-v16';
 const SHARE_CACHE = 'share-inbox';   // contenido recibido con "Compartir" desde otras apps
 // Solo cacheamos lo estático que casi no cambia. El CÓDIGO (app.js, styles.css,
 // index.html) NO se precachea: siempre se baja fresco de la red, para evitar
@@ -104,19 +104,28 @@ self.addEventListener('push', e => {
       }
     } catch (_) {}
 
-    await self.registration.showNotification(data.title, {
-      body: data.body,
+    // IMPORTANTE: siempre debe quedar una notificación PROPIA. Si no, Chrome muestra
+    // una genérica ("sitio actualizado en segundo plano") que la app no puede cerrar
+    // y que deja el punto del ícono pegado en Samsung.
+    const opciones = {
+      body: data.body || 'Nuevo mensaje',
       icon: data.icon || 'icon-192.png',
       badge: 'badge-96.png',
       vibrate: [200, 100, 200],
-      tag: data.senderId || 'familia',
+      tag: String(data.senderId || 'familia'),
       renotify: true,
       data: {
         senderId: data.senderId || null,
         senderName: data.senderName || null,
         url: './index.html'
       }
-    });
+    };
+    try {
+      await self.registration.showNotification(data.title || 'Familia Chat', opciones);
+    } catch (err) {
+      // respaldo mínimo (p. ej. si el icono remoto o alguna opción falla)
+      await self.registration.showNotification('Familia Chat', { body: 'Nuevo mensaje', tag: 'familia', icon: 'icon-192.png' });
+    }
   })();
 
   e.waitUntil(acciones);
