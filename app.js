@@ -8,7 +8,7 @@ const VAPID_PUBLIC = 'BFG1DmrLliLlDmMFJ7r67yJmgffaZBO5zi9ig0HSEwx41Xf6ip1lte_R9I
 const SUPABASE_URL = 'https://zgkcmxfwgxsvtqjteusi.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpna2NteGZ3Z3hzdnRxanRldXNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1NjQ3MTQsImV4cCI6MjA5NzE0MDcxNH0.icft1DynZVyDuIvyef_WxMB3qg20Pa1qYhJjWWU7qCo';
 const EMAIL_DOMAIN = 'familia.local';
-const APP_VERSION = '2.2';   // se muestra en Ajustes para confirmar que la app está actualizada
+const APP_VERSION = '2.3';   // se muestra en Ajustes para confirmar que la app está actualizada
 const MAX_FILE_BYTES = 10 * 1024 * 1024;   // 10 MB adjuntos
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;  // 2 MB avatar
 
@@ -821,6 +821,10 @@ function renderProfile() {
         <div class="settings-title">${ICON.info}<span>Notificaciones</span></div>
         <button id="diagBtn" class="secondary btn-ico" type="button">${ICON.search}<span>Revisar indicador del ícono</span></button>
         <button id="clearBadgeBtn" class="secondary btn-ico" type="button">${ICON.check}<span>Marcar todo como leído y limpiar ícono</span></button>
+        <div class="theme-options">
+          <button id="badgeTestOn" class="theme-opt" type="button">Prueba: poner 3</button>
+          <button id="badgeTestOff" class="theme-opt" type="button">Prueba: quitar</button>
+        </div>
         <pre id="diagOut" class="diag-out hidden"></pre>
       </div>
 
@@ -845,6 +849,16 @@ function renderProfile() {
     const out = document.getElementById('diagOut');
     out.classList.remove('hidden'); out.textContent = 'Revisando…';
     out.textContent = await diagnosticoIndicador();
+  };
+  document.getElementById('badgeTestOn').onclick = async () => {
+    let r = 'ventana: ';
+    try { await navigator.setAppBadge(3); r += 'ok'; } catch (e) { r += e.name; }
+    try { const reg = await navigator.serviceWorker.ready; await reg.setAppBadge(3); r += ' · sw: ok'; } catch (e) { r += ' · sw: ' + e.name; }
+    toast('Badge 3 puesto (' + r + '). Mira el ícono.');
+  };
+  document.getElementById('badgeTestOff').onclick = async () => {
+    await limpiarBadgeTotal();
+    toast('Badge quitado por todas las vías. Mira el ícono.');
   };
   document.getElementById('clearBadgeBtn').onclick = async () => {
     await limpiarIndicadorTodo();
@@ -3883,9 +3897,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Pone el número de no leídos en el ícono de la app (PWA instalada).
 function actualizarBadge(n) {
   try {
-    if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n);
-    else if (navigator.clearAppBadge) navigator.clearAppBadge();
-  } catch (_) { /* navegador sin soporte: ignorar */ }
+    if (n > 0 && navigator.setAppBadge) { navigator.setAppBadge(n).catch(() => {}); return; }
+  } catch (_) {}
+  limpiarBadgeTotal();
+}
+// Limpia el badge por todas las vías conocidas: desde la ventana (clear + set 0) y
+// desde el service worker (algunos Android solo hacen caso a la que lo puso).
+async function limpiarBadgeTotal() {
+  try { if (navigator.clearAppBadge) await navigator.clearAppBadge(); } catch (_) {}
+  try { if (navigator.setAppBadge) await navigator.setAppBadge(0); } catch (_) {}
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    if (reg?.clearAppBadge) await reg.clearAppBadge();
+    reg?.active?.postMessage({ type: 'clear-badge' });
+  } catch (_) {}
 }
 // Cuenta los mensajes sin leer que de verdad se ven en la app: excluye los de
 // remitentes que ya no existen, los ocultos ("eliminar para mí") y los anteriores
@@ -3937,7 +3962,7 @@ async function limpiarIndicadorTodo() {
   await sb.from('messages').update({ read_at: new Date().toISOString() })
     .eq('recipient_id', currentUser.id).is('read_at', null);
   await cerrarNotificaciones();
-  actualizarBadge(0);
+  await limpiarBadgeTotal();
 }
 // Diagnóstico del indicador (para ver por qué el ícono sigue marcado)
 async function diagnosticoIndicador() {
