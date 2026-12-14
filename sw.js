@@ -2,7 +2,7 @@
 //  FAMILIA CHAT — sw.js  (v8: app.js siempre de la red, sin caché viejo)
 //  Reemplaza tu sw.js por este.
 // ============================================================
-const CACHE = 'familia-chat-v12';
+const CACHE = 'familia-chat-v13';
 const SHARE_CACHE = 'share-inbox';   // contenido recibido con "Compartir" desde otras apps
 // Solo cacheamos lo estático que casi no cambia. El CÓDIGO (app.js, styles.css,
 // index.html) NO se precachea: siempre se baja fresco de la red, para evitar
@@ -149,7 +149,7 @@ self.addEventListener('notificationclick', e => {
   const senderId = d.senderId;
   const senderName = d.senderName;
   e.waitUntil(
-    self.registration.getNotifications(senderId ? { tag: String(senderId) } : {})
+    self.registration.getNotifications()
       .then(ns => ns.forEach(n => n.close()))
       .catch(() => {})
       .then(() => clients.matchAll({ type: 'window', includeUncontrolled: true })).then(list => {
