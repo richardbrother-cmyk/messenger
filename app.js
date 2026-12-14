@@ -8,6 +8,7 @@ const VAPID_PUBLIC = 'BFG1DmrLliLlDmMFJ7r67yJmgffaZBO5zi9ig0HSEwx41Xf6ip1lte_R9I
 const SUPABASE_URL = 'https://zgkcmxfwgxsvtqjteusi.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpna2NteGZ3Z3hzdnRxanRldXNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1NjQ3MTQsImV4cCI6MjA5NzE0MDcxNH0.icft1DynZVyDuIvyef_WxMB3qg20Pa1qYhJjWWU7qCo';
 const EMAIL_DOMAIN = 'familia.local';
+const APP_VERSION = '2.1';   // se muestra en Ajustes para confirmar que la app está actualizada
 const MAX_FILE_BYTES = 10 * 1024 * 1024;   // 10 MB adjuntos
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;  // 2 MB avatar
 
@@ -147,7 +148,7 @@ window.addEventListener('resize', ajustarAltura);
 
 // Al volver a primer plano, si tengo un chat abierto, marcar leídos
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { marcarLeidos(); recalcularBadge(); }
+  if (document.visibilityState === 'visible') { cerrarNotificaciones(); marcarLeidos(); recalcularBadge(); }
 });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', ajustarAltura);
@@ -357,6 +358,7 @@ async function init() {
   if (data.session) {
     currentUser = data.session.user;
     await loadProfile();
+    cerrarNotificaciones();
     renderChats();
     setupPush();
     iniciarInbox();   // escuchar llamadas entrantes
@@ -411,6 +413,7 @@ async function login() {
   if (error) return showMsg('Usuario o contraseña incorrectos');
   currentUser = data.user;
   await loadProfile();
+  cerrarNotificaciones();
   renderChats();
   setupPush();
   iniciarInbox();   // escuchar llamadas entrantes
@@ -504,7 +507,7 @@ async function renderChats() {
   // Badge de la app = suma total de no leídos
   const totalNoLeidos = Object.values(unread).reduce((a, b) => a + b, 0);
   actualizarBadge(totalNoLeidos);
-  if (!totalNoLeidos) cerrarNotificaciones();
+  cerrarNotificaciones();   // ya estoy viendo la lista con sus contadores
 
   // === Último mensaje por contacto y por grupo (para vista previa) ===
   const ultimoMsg = {};   // otherId | 'g:'+groupId -> { texto, hora, ts, mine, read, autor }
@@ -830,6 +833,7 @@ function renderProfile() {
       </div>
 
       <p id="profileMsg" class="ok"></p>
+      <p class="app-version">Familia Chat · versión ${APP_VERSION}</p>
     </div>
     ${bottomNavHtml('ajustes')}`;
 
@@ -3800,8 +3804,8 @@ function subscribe() {  // Nombre de canal COMPARTIDO y CORTO. Concatenar dos UU
       box.scrollTop = box.scrollHeight;
       hydrateAttachments(box);
       attachLongPress(box);
-      // si me lo enviaron a mí, marcarlo leído (estoy viendo el chat)
-      if (!activeIsGroup && m.sender_id === activeChat) marcarLeidos();
+      // si me lo enviaron a mí, marcarlo leído (estoy viendo el chat) y quitar su notificación
+      if (!activeIsGroup && m.sender_id === activeChat) { marcarLeidos(); setTimeout(() => cerrarNotificaciones(m.sender_id), 1500); }
     })
     // UPDATE: palomitas (read_at), ediciones y borrados en vivo
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
