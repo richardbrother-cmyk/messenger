@@ -1140,3 +1140,4 @@ button.link:hover { background: none; opacity: .8; }
 .share-resumen svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--green-text); }
 .share-resumen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-version { text-align: center; font-size: .75rem; color: var(--text-faint); padding: 1rem 0 .5rem; }
+.diag-out { white-space: pre-wrap; font-size: .78rem; color: var(--text-dim); background: var(--surface-2); padding: .7rem .8rem; border-radius: var(--r-md); font-family: ui-monospace, monospace; }
