@@ -147,7 +147,7 @@ window.addEventListener('resize', ajustarAltura);
 
 // Al volver a primer plano, si tengo un chat abierto, marcar leídos
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') marcarLeidos();
+  if (document.visibilityState === 'visible') { marcarLeidos(); recalcularBadge(); }
 });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', ajustarAltura);
@@ -504,6 +504,7 @@ async function renderChats() {
   // Badge de la app = suma total de no leídos
   const totalNoLeidos = Object.values(unread).reduce((a, b) => a + b, 0);
   actualizarBadge(totalNoLeidos);
+  if (!totalNoLeidos) cerrarNotificaciones();
 
   // === Último mensaje por contacto y por grupo (para vista previa) ===
   const ultimoMsg = {};   // otherId | 'g:'+groupId -> { texto, hora, ts, mine, read, autor }
@@ -2705,11 +2706,14 @@ async function marcarLeidos() {
   if (activeIsGroup) return;
   if (document.visibilityState !== 'visible') return; // app en segundo plano: no marcar
   if (!document.getElementById('messages')) return;   // no estoy dentro de un chat
+  const remitente = activeChat;
   await sb.from('messages')
     .update({ read_at: new Date().toISOString() })
-    .eq('sender_id', activeChat)
+    .eq('sender_id', remitente)
     .eq('recipient_id', currentUser.id)
     .is('read_at', null);
+  cerrarNotificaciones(remitente);
+  recalcularBadge();
 }
 
 function renderBubble(m) {
@@ -3760,6 +3764,7 @@ function suscribirLista() {
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, () => {
       refrescarListaPronto();
+      recalcularBadge();
     })
     .subscribe();
 }
@@ -3807,6 +3812,7 @@ function subscribe() {  // Nombre de canal COMPARTIDO y CORTO. Concatenar dos UU
                       (m.sender_id === activeChat && m.recipient_id === currentUser.id);
       if (!relevant) return;
       msgCache[m.id] = m;
+      if (m.recipient_id === currentUser.id && m.read_at) recalcularBadge();
       // re-renderiza esa burbuja en su sitio
       const old = document.querySelector(`.bubble[data-id="${m.id}"]`);
       if (old) {
@@ -3868,6 +3874,33 @@ function actualizarBadge(n) {
     if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n);
     else if (navigator.clearAppBadge) navigator.clearAppBadge();
   } catch (_) { /* navegador sin soporte: ignorar */ }
+}
+// Recalcula el badge consultando cuántos mensajes sin leer tengo (y limpia el ícono si son 0).
+// Se llama al marcar leídos, al volver a primer plano y al llegar/leer mensajes en vivo.
+let badgeTimer = null;
+function recalcularBadge() {
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(async () => {
+    if (!currentUser) return;
+    try {
+      const { count, error } = await sb.from('messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('recipient_id', currentUser.id)
+        .is('read_at', null)
+        .is('deleted_at', null);
+      if (!error) actualizarBadge(count || 0);
+    } catch (_) {}
+  }, 300);
+}
+// Cierra las notificaciones mostradas (todas, o solo las de un remitente). Al cerrarlas
+// también desaparece el punto que algunos launchers (Samsung) ponen en el ícono.
+async function cerrarNotificaciones(senderId) {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const reg = await navigator.serviceWorker.ready;
+    const lista = await reg.getNotifications(senderId ? { tag: String(senderId) } : {});
+    lista.forEach(n => n.close());
+  } catch (_) {}
 }
 // Hash corto y estable (para nombres de canal): convierte un texto largo
 // en un número compacto en base36. Mismo input => mismo output en ambos lados.
