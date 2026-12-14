@@ -2,7 +2,7 @@
 //  FAMILIA CHAT — sw.js  (v8: app.js siempre de la red, sin caché viejo)
 //  Reemplaza tu sw.js por este.
 // ============================================================
-const CACHE = 'familia-chat-v14';
+const CACHE = 'familia-chat-v15';
 const SHARE_CACHE = 'share-inbox';   // contenido recibido con "Compartir" desde otras apps
 // Solo cacheamos lo estático que casi no cambia. El CÓDIGO (app.js, styles.css,
 // index.html) NO se precachea: siempre se baja fresco de la red, para evitar
@@ -122,6 +122,13 @@ self.addEventListener('push', e => {
   e.waitUntil(acciones);
 });
 
+// La app pide limpiar el badge desde el service worker (misma vía que lo puso el push)
+self.addEventListener('message', e => {
+  if (e.data?.type === 'clear-badge') {
+    try { self.registration.clearAppBadge?.(); self.registration.setAppBadge?.(0); } catch (_) {}
+  }
+});
+
 // === Al tocar: abrir la app y, si se puede, ese chat o llamada ===
 self.addEventListener('notificationclick', e => {
   e.notification.close();
@@ -149,7 +156,8 @@ self.addEventListener('notificationclick', e => {
   const senderId = d.senderId;
   const senderName = d.senderName;
   e.waitUntil(
-    self.registration.getNotifications()
+    Promise.resolve(self.registration.clearAppBadge?.()).catch(() => {})
+      .then(() => self.registration.getNotifications())
       .then(ns => ns.forEach(n => n.close()))
       .catch(() => {})
       .then(() => clients.matchAll({ type: 'window', includeUncontrolled: true })).then(list => {
