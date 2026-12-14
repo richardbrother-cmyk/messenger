@@ -8,7 +8,7 @@ const VAPID_PUBLIC = 'BFG1DmrLliLlDmMFJ7r67yJmgffaZBO5zi9ig0HSEwx41Xf6ip1lte_R9I
 const SUPABASE_URL = 'https://zgkcmxfwgxsvtqjteusi.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpna2NteGZ3Z3hzdnRxanRldXNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1NjQ3MTQsImV4cCI6MjA5NzE0MDcxNH0.icft1DynZVyDuIvyef_WxMB3qg20Pa1qYhJjWWU7qCo';
 const EMAIL_DOMAIN = 'familia.local';
-const APP_VERSION = '2.1';   // se muestra en Ajustes para confirmar que la app está actualizada
+const APP_VERSION = '2.2';   // se muestra en Ajustes para confirmar que la app está actualizada
 const MAX_FILE_BYTES = 10 * 1024 * 1024;   // 10 MB adjuntos
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;  // 2 MB avatar
 
@@ -494,18 +494,8 @@ async function renderChats() {
   const nombres = { [currentUser.id]: 'Tú' };
   for (const p of (profiles || [])) nombres[p.id] = p.display_name;
 
-  // === No leídos por contacto: mensajes hacia mí, sin leer, no borrados ===
-  const unread = {};
-  const { data: pendientes } = await sb.from('messages')
-    .select('sender_id')
-    .eq('recipient_id', currentUser.id)
-    .is('read_at', null)
-    .is('deleted_at', null);
-  for (const row of (pendientes || [])) {
-    unread[row.sender_id] = (unread[row.sender_id] || 0) + 1;
-  }
-  // Badge de la app = suma total de no leídos
-  const totalNoLeidos = Object.values(unread).reduce((a, b) => a + b, 0);
+  // === No leídos por contacto: solo los que realmente se ven en la app ===
+  const { porRemitente: unread, total: totalNoLeidos } = await contarNoLeidos(profiles);
   actualizarBadge(totalNoLeidos);
   cerrarNotificaciones();   // ya estoy viendo la lista con sus contadores
 
@@ -828,6 +818,13 @@ function renderProfile() {
       </div>
 
       <div class="settings-section">
+        <div class="settings-title">${ICON.info}<span>Notificaciones</span></div>
+        <button id="diagBtn" class="secondary btn-ico" type="button">${ICON.search}<span>Revisar indicador del ícono</span></button>
+        <button id="clearBadgeBtn" class="secondary btn-ico" type="button">${ICON.check}<span>Marcar todo como leído y limpiar ícono</span></button>
+        <pre id="diagOut" class="diag-out hidden"></pre>
+      </div>
+
+      <div class="settings-section">
         <button id="logoutBtn" class="secondary btn-ico" type="button">${ICON.logout}<span>Cerrar sesión</span></button>
         <button id="deleteAccount" class="danger btn-ico" type="button">${ICON.trash}<span>Eliminar mi cuenta</span></button>
       </div>
@@ -844,6 +841,17 @@ function renderProfile() {
   document.getElementById('savePass').onclick = savePassword;
   document.getElementById('logoutBtn').onclick = logout;
   document.getElementById('deleteAccount').onclick = deleteAccount;
+  document.getElementById('diagBtn').onclick = async () => {
+    const out = document.getElementById('diagOut');
+    out.classList.remove('hidden'); out.textContent = 'Revisando…';
+    out.textContent = await diagnosticoIndicador();
+  };
+  document.getElementById('clearBadgeBtn').onclick = async () => {
+    await limpiarIndicadorTodo();
+    toast('Listo: todo marcado como leído');
+    const out = document.getElementById('diagOut');
+    if (!out.classList.contains('hidden')) out.textContent = await diagnosticoIndicador();
+  };
   // selector de tema
   const actual = temaGuardado();
   document.querySelectorAll('.theme-opt').forEach(b => {
@@ -3879,22 +3887,71 @@ function actualizarBadge(n) {
     else if (navigator.clearAppBadge) navigator.clearAppBadge();
   } catch (_) { /* navegador sin soporte: ignorar */ }
 }
-// Recalcula el badge consultando cuántos mensajes sin leer tengo (y limpia el ícono si son 0).
-// Se llama al marcar leídos, al volver a primer plano y al llegar/leer mensajes en vivo.
+// Cuenta los mensajes sin leer que de verdad se ven en la app: excluye los de
+// remitentes que ya no existen, los ocultos ("eliminar para mí") y los anteriores
+// a un "limpiar chat". Esos quedaban sin read_at y mantenían el ícono marcado.
+// Devuelve { porRemitente, total, totalCrudo, huerfanos: [ids de mensajes no visibles] }.
+async function contarNoLeidos(profiles) {
+  const { data: pendientes } = await sb.from('messages')
+    .select('id, sender_id, created_at')
+    .eq('recipient_id', currentUser.id)
+    .is('read_at', null)
+    .is('deleted_at', null);
+  const filas = pendientes || [];
+  const out = { porRemitente: {}, total: 0, totalCrudo: filas.length, huerfanos: [] };
+  if (!filas.length) return out;
+  if (!profiles) {
+    const { data } = await sb.from('profiles').select('id').neq('id', currentUser.id);
+    profiles = data || [];
+  }
+  const conocidos = new Set(profiles.map(p => p.id));
+  const { data: clears } = await sb.from('chat_clears').select('other_id, cleared_at').eq('user_id', currentUser.id);
+  const limpiado = {};
+  for (const c of (clears || [])) limpiado[c.other_id] = c.cleared_at;
+  const { data: hides } = await sb.from('message_hides').select('message_id').eq('user_id', currentUser.id).in('message_id', filas.map(f => f.id));
+  const ocultos = new Set((hides || []).map(h => h.message_id));
+  for (const m of filas) {
+    const visible = conocidos.has(m.sender_id) && !ocultos.has(m.id) && !(limpiado[m.sender_id] && m.created_at <= limpiado[m.sender_id]);
+    if (!visible) { out.huerfanos.push(m.id); continue; }
+    out.porRemitente[m.sender_id] = (out.porRemitente[m.sender_id] || 0) + 1;
+    out.total++;
+  }
+  return out;
+}
+// Recalcula el badge con los no leídos visibles (y limpia el ícono si son 0).
 let badgeTimer = null;
 function recalcularBadge() {
   clearTimeout(badgeTimer);
   badgeTimer = setTimeout(async () => {
     if (!currentUser) return;
     try {
-      const { count, error } = await sb.from('messages')
-        .select('id', { count: 'exact', head: true })
-        .eq('recipient_id', currentUser.id)
-        .is('read_at', null)
-        .is('deleted_at', null);
-      if (!error) actualizarBadge(count || 0);
+      const r = await contarNoLeidos();
+      actualizarBadge(r.total);
+      // mensajes que nunca se verán: marcarlos leídos para que no cuenten en ningún lado
+      if (r.huerfanos.length) await sb.from('messages').update({ read_at: new Date().toISOString() }).in('id', r.huerfanos);
     } catch (_) {}
   }, 300);
+}
+// Marca TODO como leído, cierra notificaciones y limpia el ícono (botón de Ajustes)
+async function limpiarIndicadorTodo() {
+  await sb.from('messages').update({ read_at: new Date().toISOString() })
+    .eq('recipient_id', currentUser.id).is('read_at', null);
+  await cerrarNotificaciones();
+  actualizarBadge(0);
+}
+// Diagnóstico del indicador (para ver por qué el ícono sigue marcado)
+async function diagnosticoIndicador() {
+  const r = await contarNoLeidos();
+  let notis = 'sin service worker';
+  try { const reg = await navigator.serviceWorker.ready; notis = String((await reg.getNotifications()).length); } catch (_) {}
+  let perm = 'desconocido';
+  try { perm = Notification.permission; } catch (_) {}
+  const badgeApi = navigator.setAppBadge ? 'sí' : 'no';
+  const sw = navigator.serviceWorker?.controller ? 'activo' : 'no controla la página';
+  return `Sin leer visibles: ${r.total} · en base de datos: ${r.totalCrudo} · no visibles: ${r.huerfanos.length}
+Notificaciones activas: ${notis} · permiso: ${perm}
+API de badge: ${badgeApi} · service worker: ${sw}
+Instalada como app: ${matchMedia('(display-mode: standalone)').matches ? 'sí' : 'no'}`;
 }
 // Cierra las notificaciones mostradas (todas, o solo las de un remitente). Al cerrarlas
 // también desaparece el punto que algunos launchers (Samsung) ponen en el ícono.

@@ -2,7 +2,7 @@
 //  FAMILIA CHAT — sw.js  (v8: app.js siempre de la red, sin caché viejo)
 //  Reemplaza tu sw.js por este.
 // ============================================================
-const CACHE = 'familia-chat-v13';
+const CACHE = 'familia-chat-v14';
 const SHARE_CACHE = 'share-inbox';   // contenido recibido con "Compartir" desde otras apps
 // Solo cacheamos lo estático que casi no cambia. El CÓDIGO (app.js, styles.css,
 // index.html) NO se precachea: siempre se baja fresco de la red, para evitar
